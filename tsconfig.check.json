@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@starward/minigame-protocol": ["./packages/protocol/src/index.ts"],
+      "@starward/game-sdk": ["./packages/sdk/src/index.ts"],
+      "@starward/game-sdk/simulator": ["./packages/sdk/src/simulator.ts"]
+    }
+  },
+  "include": ["packages/**/*.ts", "examples/**/*.ts", "templates/**/*.ts", "vitest.config.ts"],
+  "exclude": ["**/dist", "**/node_modules"]
+}

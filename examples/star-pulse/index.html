@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0d1728">
+    <title>星轨共鸣 · Star Pulse</title>
+  </head>
+  <body>
+    <main class="flight">
+      <header class="intro">
+        <div><h1>星轨共鸣</h1><p>循着点亮的星辰完成共鸣。连续命中可以加分。</p></div>
+        <button type="button" id="exit" class="exit">退出游戏</button>
+      </header>
+      <section class="hud" aria-label="本轮进度">
+        <div><span>共鸣分数</span><strong id="score">0</strong><small id="target"> / 300</small></div>
+        <div><span>剩余时间</span><strong id="timer">20.0</strong><small> 秒</small></div>
+        <div><span>连续命中</span><strong id="combo">0</strong></div>
+        <progress id="progress" value="0" max="300" aria-label="共鸣进度"></progress>
+      </section>
+      <section class="field" id="field" aria-label="星轨图">
+        <canvas id="sky" aria-hidden="true"></canvas>
+        <div class="stars" id="stars"></div>
+        <span class="field-note" aria-hidden="true">按 1–8 捕获对应星辰</span>
+      </section>
+      <footer class="controls">
+        <p id="status" role="status">正在连接宿主…</p>
+        <button type="button" id="start" disabled>开始共鸣</button>
+      </footer>
+    </main>
+    <script type="module" src="./src/game.ts"></script>
+  </body>
+</html>

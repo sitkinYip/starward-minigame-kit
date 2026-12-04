@@ -1,0 +1,22 @@
+{
+  "name": "starward-minigame-kit",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.check.json",
+    "build": "tsc -b && pnpm --filter @starward/game-sdk build:browser && pnpm --filter @starward/minigame-cli build:host && pnpm --filter './examples/**' --filter './templates/**' build",
+    "test": "vitest run",
+    "build:demo": "tsc -b packages/sdk && pnpm --filter @starward/star-pulse build",
+    "zip:demo": "node scripts/zip-demo.mjs",
+    "starward-game": "node packages/cli/dist/bin.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "esbuild": "^0.27.0",
+    "fflate": "^0.8.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.15"
+  }
+}

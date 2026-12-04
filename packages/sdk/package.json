@@ -1,0 +1,14 @@
+{
+  "name": "@starward/game-sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./simulator": { "types": "./dist/simulator.d.ts", "default": "./dist/simulator.js" }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build:browser": "esbuild src/browser.ts --bundle --minify --format=iife --target=es2022 --outfile=dist/starward-game-sdk.min.js"
+  },
+  "dependencies": { "@starward/minigame-protocol": "workspace:*" }
+}

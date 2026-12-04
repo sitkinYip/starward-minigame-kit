@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+dist/
+dist.zip
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+coverage/
+.vite/
+.DS_Store
+test-results/
+playwright-report/
+templates/vanilla-patch/starward-game-sdk.min.js
