@@ -4,6 +4,8 @@ import type {
   StarwardHostState, StarwardJudgeMode, StarwardMode, StarwardSubmitAck, StarwardSubmitPayload, StarwardTheme,
 } from '@starward/minigame-protocol'
 
+export { createSimulationJsapi } from './jsapi/host.js'
+
 type Penalty = 'none' | 'cooldown' | 'lock'
 export type SimulationSettings = Required<Omit<StarwardContextUpdate, 'safeArea'>> & {
   penalty: Penalty
@@ -68,7 +70,11 @@ export function createSimulation() {
   }
 
   reset()
-  return { context, getState, reset, submit, configure(next: SimulationSettings) { settings = next; return contextUpdate() } }
+  return {
+    context, getState, reset, submit,
+    getMode: () => settings.mode,
+    configure(next: SimulationSettings) { settings = next; return contextUpdate() },
+  }
 }
 
 export const simulationSettingsHtml = `

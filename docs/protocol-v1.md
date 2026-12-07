@@ -48,6 +48,7 @@ type HostContext = {
   config: Record<string, unknown>
   rules: HostRules
   state: HostState
+  jsapi?: JsapiManifest
 }
 type ContextUpdate = Partial<Pick<HostContext, 'theme' | 'muted' | 'reducedMotion' | 'safeArea' | 'mode' | 'config'>>
 ```
@@ -59,6 +60,7 @@ type ContextUpdate = Partial<Pick<HostContext, 'theme' | 'muted' | 'reducedMotio
 | `theme`、`muted`、`reducedMotion` | 实时切换视觉主题、音效和动效。 |
 | `safeArea` | 屏幕四边的非负 CSS 像素，避免游戏控件被系统界面遮挡。 |
 | `config` | 游戏自定义配置。更新时整个对象替换，游戏为缺失字段使用默认值。 |
+| `jsapi` | 当前会话的 JSAPI 能力清单，只随 `host:init` 下发。 |
 | `hasPenalty`、`judgeMode`、`minScore` | 惩罚开关、判题依据和可选及格分。规则随初始化下发。沙箱实时改变模拟判题时，游戏只有重新载入才会收到新的 `rules`。 |
 | `wrongCount` | 服务端记录的错误次数，为非负整数。 |
 | `cooldownUntil`、`serverTime` | 带时区的 ISO 8601 字符串。无冷却时 `cooldownUntil` 为 `null`。 |
@@ -67,7 +69,6 @@ type ContextUpdate = Partial<Pick<HostContext, 'theme' | 'muted' | 'reducedMotio
 ## 游戏上行消息
 
 ```ts
-type Capabilities = { inGameCooldown?: boolean; inGameRetry?: boolean }
 type SubmitPayload = {
   outcome: 'passed' | 'failed'
   score?: number
@@ -77,13 +78,14 @@ type SubmitPayload = {
   stats?: Record<string, number | string>
 }
 type GameToHostMessage =
-  | { type: 'game:ready'; payload: { capabilities: Required<Capabilities> } }
+  | { type: 'game:ready'; payload: { capabilities: { inGameCooldown: boolean; inGameRetry: boolean; customExit?: boolean } } }
   | { type: 'game:submit'; requestId: string; payload: SubmitPayload }
   | { type: 'game:exit'; payload: { reason?: 'user_cancel' | 'completed' | 'error'; message?: string } }
   | { type: 'game:event'; payload: { name: string; payload?: Record<string, unknown> } }
+  | JsapiRequest
 ```
 
-- `game:ready` 声明游戏是否能展示内部冷却和主动重试。SDK 补齐缺省能力为 `false`，首次 `ready()` 的声明在当前页面内生效。根据宿主配置决定能力的游戏，可以先监听初次 `onContextChange` 再调用 `ready()`。
+- `game:ready` 声明游戏是否能展示内部冷却、主动重试和自绘退出按钮。SDK 补齐缺省能力为 `false`，首次 `ready()` 的声明在当前页面内生效。根据宿主配置决定能力的游戏，可以先监听初次 `onContextChange` 再调用 `ready()`。
 - `game:submit` 报告本轮胜负、可选分数或答案。`durationMs` 为本轮毫秒数，`summary` 为展示摘要，`stats` 为简单统计。宿主结合规则裁决。
 - `game:exit` 表达退场意图。宿主可关闭容器并显示退场状态。
 - `game:event` 记录观察事件，例如 `round_started`。`name` 使用稳定的事件名，`payload` 可附带结构化数据。
@@ -101,12 +103,56 @@ type HostToGameMessage =
   | { type: 'host:contextUpdate'; payload: ContextUpdate }
   | { type: 'host:stateUpdate'; payload: HostState }
   | { type: 'host:response'; requestId: string; ok: boolean; data?: SubmitAck; error?: { code: string; message: string } }
+  | JsapiResponse
 ```
 
 - `host:init` 在端口建立后发送一次全量快照。
 - `host:contextUpdate` 更新主题、静音、动效、安全区、模式或游戏配置。
 - `host:stateUpdate` 同步完整惩罚状态。允许主动推送，例如宿主解锁后通知游戏。
 - `host:response` 复用 `game:submit` 的 `requestId`。`ok: true` 时通过 `data` 返回业务裁决，`result` 可为答错、已通关或拒绝。`ok: false` 表示处理失败，可带 `code` 与可读 `message`。`hostWillClose` 提示游戏等待宿主退场。
+
+## JSAPI 扩展桥接
+
+游戏通过 `StarwardGame.jsapi` 调用宿主方法。宿主在 `host:init.jsapi` 中宣告当前会话已注册的方法，清单版本为整数 `1`。旧宿主可省略整个清单，宿主也可以用空方法列表明确表示没有方法可用。清单仅在初始化时生效，`host:contextUpdate` 禁止携带 `jsapi`。游戏可以在初始化后调用 `canIUse(method)` 或 `listSupportedMethods()` 查询当前宿主的声明。
+
+```ts
+type JsapiManifest = { version: 1; methods: string[] }
+type JsapiRequest = {
+  type: 'game:jsapi'
+  requestId: string
+  payload: { method: string; params?: Record<string, unknown> }
+}
+type JsapiResponse = {
+  type: 'host:jsapiResponse'
+  requestId: string
+  data?: Record<string, unknown>
+} & (
+  | { ok: true; error?: never }
+  | { ok: false; error: { code: JsapiErrorCode; message: string } }
+)
+```
+
+方法名最多 80 个字符，匹配 `/^[a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/`。请求和响应的 `requestId` 为非空白字符串，最多 100 个字符，宿主按原值回传。请求参数和响应数据使用普通对象，方法定义可以进一步约束字段。SDK 用独立的请求表处理并发 JSAPI 调用。回包可以乱序到达，`host:jsapiResponse` 与结算的 `host:response` 分别关联各自请求。会话切换后，旧请求均以 `SESSION_CHANGED` 结束。
+
+| 标准错误码 `JsapiErrorCode` | 含义 |
+| --- | --- |
+| `METHOD_NOT_FOUND` | 宿主未注册请求的方法。 |
+| `INVALID_PARAMS` | 参数不符合方法约定。 |
+| `NOT_READY` | 当前连接或宿主状态尚不可用。 |
+| `DISALLOWED` | 当前会话策略不允许执行此方法。 |
+| `INTERNAL_ERROR` | 请求发送失败或宿主处理异常。 |
+| `UNSUPPORTED_JSAPI` | 当前宿主清单未声明该方法。 |
+| `JSAPI_TIMEOUT` | SDK 在默认 15 秒内未收到回包。 |
+| `SESSION_CHANGED` | 请求完成前宿主已切换会话。 |
+| `INVALID_RESPONSE` | 回包格式或结果不符合方法约定。 |
+
+### 自绘退出与 `ui.requestExit`
+
+- 游戏提供始终可达的自绘退出按钮时，在首次 `ready({ capabilities: { customExit: true } })` 声明接管。线上的 `inGameCooldown`、`inGameRetry` 必须是布尔值，`customExit` 可省略并按 `false` 处理，传入非布尔值会使整条声明无效。
+- 宿主仅在当前会话收到合法的 `game:ready` 且 `customExit === true` 时隐藏自己的退出按钮。同一会话的后续声明不切换显隐。握手等待、重载和退场等非 ready 状态，宿主强制恢复并显示保底退出按钮。
+- 自绘关闭按钮固定调用 `StarwardGame.jsapi.ui.requestExit()`。薄别名 `StarwardGame.requestExit()` 走同一流程。该方法不接受参数，协议层允许省略 `params` 或传空对象 `{}`。宿主拒绝 `skipConfirm` 等额外字段。
+- `play` 模式由宿主展示确认退出 UI，回包为 `{ outcome: 'confirm_shown' }`。该结果表示确认界面已打开，玩家仍可继续游戏或确认退场。`replay` 和 `preview` 模式可直接退场，回包为 `{ outcome: 'closed' }`。
+- 当且仅当已连接的旧宿主省略 `host:init.jsapi`，退出便捷方法发送 `game:event`，载荷为 `{ name: 'exit_requested' }`，并返回 `{ outcome: 'delegated' }`。支持该旧事件的宿主应执行同一确认流程。清单存在但未声明退出方法时，SDK 返回 `UNSUPPORTED_JSAPI`。既有 `exit(reason, message)` 仍发送 `game:exit`。
 
 ## 冷却、锁定与能力协商
 

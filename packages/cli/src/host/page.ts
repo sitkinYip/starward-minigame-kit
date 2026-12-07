@@ -14,7 +14,8 @@ export function renderHostPage(initialUrl: string): string {
   .load{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;margin-bottom:16px}.load label{display:grid;gap:5px}.load button,.overlay button{background:var(--accent);border-color:var(--accent);color:#102720;font-weight:700}
   .grid{display:grid;grid-template-columns:222px minmax(400px,1fr) minmax(220px,300px);gap:14px;align-items:start}.tools,.logs{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px}.tools h2,.logs h2{margin-bottom:12px}
   label{font-size:13px;color:var(--ink)}.starward-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.starward-options label,.starward-config,.viewport{display:grid;gap:4px}.starward-options .starward-check{display:flex;align-items:center;white-space:nowrap}.starward-config{margin:10px 0}output{display:block;font-size:12px;color:#ffbfaa;margin:6px 0}.viewport{margin-bottom:12px}.state{border-top:1px solid var(--line);padding-top:10px;margin-top:10px;font-size:12px}.state p{margin:0 0 8px;overflow-wrap:anywhere}
-  .stage{overflow:auto;min-width:0;display:grid;justify-items:safe center;background:#0b111b;border:1px solid var(--line);border-radius:12px;padding:9px}.screen{position:relative;width:390px;height:844px;isolation:isolate;background:#151e2e;border-radius:11px;overflow:hidden}.screen.desktop{width:100%;min-width:0;height:min(78vh,844px);min-height:480px}iframe{display:block;width:100%;height:100%;border:0;background:#101725}.escape{position:absolute;z-index:2;right:7px;top:5px;min-height:0;padding:2px 6px;font-size:11px;background:#111b2cbb;border-color:#b0ccd35c}.overlay{position:absolute;z-index:3;inset:0;display:grid;place-content:center;text-align:center;justify-items:center;gap:10px;padding:32px;background:radial-gradient(ellipse at 50% 25%,#263f52,#101725 70%)}.overlay h2{font-size:29px}.overlay button{margin-top:8px}
+  .stage{overflow:auto;min-width:0;display:grid;justify-items:safe center;background:#0b111b;border:1px solid var(--line);border-radius:12px;padding:9px}.screen{position:relative;width:390px;height:844px;isolation:isolate;background:#151e2e;border-radius:11px;overflow:hidden}.screen.desktop{width:100%;min-width:0;height:min(78vh,844px);min-height:480px}iframe{display:block;width:100%;height:100%;border:0;background:#101725}.escape{position:absolute;z-index:4;right:7px;top:5px;min-height:0;padding:2px 6px;font-size:11px;background:#111b2cbb;border-color:#b0ccd35c}.overlay{position:absolute;z-index:3;inset:0;display:grid;place-content:center;text-align:center;justify-items:center;gap:10px;padding:32px;background:radial-gradient(ellipse at 50% 25%,#263f52,#101725 70%)}.overlay h2{font-size:29px}.overlay button{margin-top:8px}
+  dialog{max-width:calc(100vw - 32px);padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:inherit}dialog::backdrop{background:#07101cdd}dialog p{margin:8px 0 16px}.dialog-actions{display:flex;justify-content:end;gap:8px}
   .logs pre{overflow:auto;height: min(68vh,650px);min-height:240px;margin:0;background:#0f1620;border-radius:6px;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 ui-monospace,monospace;color:#c8e8ea}
   @media(max-width:1000px){.grid{grid-template-columns:205px minmax(0,1fr)}.logs{grid-column:1/-1}.logs pre{height:245px}}
   @media(max-width:670px){header{align-items:start;flex-direction:column}header p{text-align:left}.grid{grid-template-columns:minmax(0,1fr)}.starward-options{grid-template-columns:repeat(2,minmax(0,1fr))}.screen:not(.desktop){justify-self:start}}
@@ -36,7 +37,7 @@ export function renderHostPage(initialUrl: string): string {
     </aside>
     <section class="stage" aria-label="游戏预览">
       <div class="screen" id="screen">
-        <button id="exit" class="escape" type="button" hidden>退出</button>
+        <button id="exit" class="escape" type="button" disabled>退出</button>
         <section id="overlay" class="overlay" role="status">
           <h2 id="overlay-title">等待游戏</h2>
           <p id="overlay-detail">输入 H5 地址后载入游戏。</p>
@@ -47,6 +48,14 @@ export function renderHostPage(initialUrl: string): string {
     <aside class="logs"><h2>双向消息</h2><pre id="log" aria-label="消息日志" tabindex="0"></pre></aside>
   </div>
 </main>
+<dialog id="exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-detail">
+  <h2 id="exit-title">退出游戏？</h2>
+  <p id="exit-detail">确认后将离开本轮游戏。</p>
+  <div class="dialog-actions">
+    <button id="exit-cancel" type="button" autofocus>继续游戏</button>
+    <button id="exit-confirm" type="button">确认退出</button>
+  </div>
+</dialog>
 <script type="module" src="/client.js"></script>
 </body>
 </html>`

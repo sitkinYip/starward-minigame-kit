@@ -46,7 +46,7 @@ describe('协议消息', () => {
 
   it('接受所有游戏消息', () => {
     const messages = [
-      { type: 'game:ready', payload: { capabilities: { inGameCooldown: true, inGameRetry: false } } },
+      { type: 'game:ready', payload: { capabilities: { inGameCooldown: true, inGameRetry: false, customExit: false } } },
       { type: 'game:submit', requestId: 'q', payload: { outcome: 'passed', score: 0, answer: '答复', durationMs: 0, stats: { hits: 8, mark: 'A' } } },
       { type: 'game:event', payload: { name: 'tick', payload: { count: 1 } } },
       { type: 'game:exit', payload: { reason: 'user_cancel' } },

@@ -1,3 +1,10 @@
+import { isJsapiManifest, isJsapiRequestId, isJsapiRequestPayload, isJsapiResponse } from './jsapi/index.js'
+import type { StarwardJsapiManifest, StarwardJsapiRequest, StarwardJsapiResponse } from './jsapi/index.js'
+import { isRecord } from './validation.js'
+
+export * from './jsapi/index.js'
+export { isRecord } from './validation.js'
+
 export const PROTOCOL_VERSION = 1
 export const BOOT_MESSAGE_TYPE = 'starward:boot'
 export const CONNECT_MESSAGE_TYPE = 'starward:connect'
@@ -6,7 +13,8 @@ export type StarwardMode = 'play' | 'replay' | 'preview'
 export type StarwardTheme = 'light' | 'dark'
 export type StarwardJudgeMode = 'result' | 'score' | 'answer'
 export type StarwardSafeArea = { top: number; right: number; bottom: number; left: number }
-export type StarwardGameCapabilities = { inGameCooldown?: boolean; inGameRetry?: boolean }
+export type StarwardGameCapabilities = { inGameCooldown?: boolean; inGameRetry?: boolean; customExit?: boolean }
+type StarwardReadyCapabilities = Required<Pick<StarwardGameCapabilities, 'inGameCooldown' | 'inGameRetry'>> & Pick<StarwardGameCapabilities, 'customExit'>
 export type StarwardHostRules = { hasPenalty: boolean; judgeMode: StarwardJudgeMode; minScore?: number }
 export type StarwardHostState = { wrongCount: number; cooldownUntil: string | null; locked: boolean; serverTime: string }
 export type StarwardHostContext = {
@@ -20,6 +28,7 @@ export type StarwardHostContext = {
   config: Record<string, unknown>
   rules: StarwardHostRules
   state: StarwardHostState
+  jsapi?: StarwardJsapiManifest
 }
 export type StarwardContextUpdate = Partial<Pick<StarwardHostContext, 'theme' | 'muted' | 'reducedMotion' | 'safeArea' | 'mode' | 'config'>>
 export type StarwardBootMessage = { type: typeof BOOT_MESSAGE_TYPE; protocolVersion: 1 }
@@ -42,12 +51,14 @@ export type HostToGameMessage =
   | { type: 'host:contextUpdate'; payload: StarwardContextUpdate }
   | { type: 'host:stateUpdate'; payload: StarwardHostState }
   | { type: 'host:response'; requestId: string; ok: boolean; data?: StarwardSubmitAck; error?: { code: string; message: string } }
+  | StarwardJsapiResponse
 export type StarwardExitReason = 'user_cancel' | 'completed' | 'error'
 export type GameToHostMessage =
-  | { type: 'game:ready'; payload: { capabilities: Required<StarwardGameCapabilities> } }
+  | { type: 'game:ready'; payload: { capabilities: StarwardReadyCapabilities } }
   | { type: 'game:submit'; requestId: string; payload: StarwardSubmitPayload }
   | { type: 'game:exit'; payload: { reason?: StarwardExitReason; message?: string } }
   | { type: 'game:event'; payload: { name: string; payload?: Record<string, unknown> } }
+  | StarwardJsapiRequest
 export type StarwardGameManifest = {
   schemaVersion: 1
   slug: string
@@ -70,12 +81,6 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 const isNonnegative = (value: unknown): value is number => isNumber(value) && value >= 0
 const oneOf = (value: unknown, ...choices: string[]) => isString(value) && choices.includes(value)
 const optional = (value: unknown, guard: Guard) => value === undefined || guard(value)
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
 
 function isTimestamp(value: unknown): value is string {
   return isString(value) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
@@ -107,7 +112,7 @@ function isHostContext(value: unknown): value is StarwardHostContext {
   const { rules, state } = value
   return Object.entries(contextFields).every(([key, guard]) => guard(value[key])) && isHostState(state)
     && isRecord(rules) && isBoolean(rules.hasPenalty) && oneOf(rules.judgeMode, 'result', 'score', 'answer')
-    && optional(rules.minScore, isNumber)
+    && optional(rules.minScore, isNumber) && optional(value.jsapi, isJsapiManifest)
 }
 
 function isSubmitAck(value: unknown): value is StarwardSubmitAck {
@@ -139,6 +144,7 @@ export function parseHostMessage(raw: unknown): HostToGameMessage | null {
     case 'host:init': return isHostContext(payload) ? { type: raw.type, payload } : null
     case 'host:contextUpdate': return isContextUpdate(payload) ? { type: raw.type, payload } : null
     case 'host:stateUpdate': return isHostState(payload) ? { type: raw.type, payload } : null
+    case 'host:jsapiResponse': return isJsapiResponse(raw) ? raw : null
     case 'host:response': {
       if (!isIdentifier(requestId) || !isBoolean(raw.ok)) return null
       const message: Extract<HostToGameMessage, { type: 'host:response' }> = { type: raw.type, requestId, ok: raw.ok }
@@ -162,10 +168,13 @@ export function parseGameMessage(raw: unknown): GameToHostMessage | null {
   switch (raw.type) {
     case 'game:ready': {
       const { capabilities } = payload
-      return isRecord(capabilities) && isBoolean(capabilities.inGameCooldown) && isBoolean(capabilities.inGameRetry)
-        ? { type: raw.type, payload: { capabilities: { inGameCooldown: capabilities.inGameCooldown, inGameRetry: capabilities.inGameRetry } } }
-        : null
+      if (!isRecord(capabilities) || !isBoolean(capabilities.inGameCooldown) || !isBoolean(capabilities.inGameRetry)
+        || (Object.hasOwn(capabilities, 'customExit') && !isBoolean(capabilities.customExit))) return null
+      return { type: raw.type, payload: { capabilities: {
+        inGameCooldown: capabilities.inGameCooldown, inGameRetry: capabilities.inGameRetry, customExit: capabilities.customExit === true,
+      } } }
     }
+    case 'game:jsapi': return isJsapiRequestId(requestId) && isJsapiRequestPayload(payload) ? { type: raw.type, requestId, payload } : null
     case 'game:submit': return isIdentifier(requestId) && isSubmitPayload(payload) ? { type: raw.type, requestId, payload } : null
     case 'game:exit':
       return optional(payload.reason, (value) => oneOf(value, 'user_cancel', 'completed', 'error')) && optional(payload.message, isString)

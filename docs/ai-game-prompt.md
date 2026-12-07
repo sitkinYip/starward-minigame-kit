@@ -16,7 +16,7 @@ Vite 显式配置 base: './'，构建根目录必须有 index.html 和移动 vie
 
 在一轮明确结束时调用一次 submit({ outcome, score, answer, summary, durationMs, stats })，依据实际规则选填字段。等待宿主确认后展示结算，处理 rejected、incorrect、already_completed、超时和 hostWillClose。避免并发提交。使用 SDK 的 getRemainingCooldownMs() 处理服务端校时。
 
-只有游戏能显示冷却并在期间禁止重开时才声明 inGameCooldown: true。只有提供游戏内重试入口时才声明 inGameRetry: true。锁定时禁用开始并保留退出。需要退场时调用 exit('user_cancel')。服务端标准答案和签票密钥留在后端。
+只有游戏能显示冷却并在期间禁止重开时才声明 inGameCooldown: true。只有提供游戏内重试入口时才声明 inGameRetry: true。锁定时禁用开始并保留退出。游戏提供自绘关闭按钮时，在首次 ready({ capabilities: { customExit: true } }) 声明接管，按钮固定调用 StarwardGame.jsapi.ui.requestExit()，不传参数。处理调用失败，保留玩家可重试的退出入口。正式游玩由宿主显示退出确认。服务端标准答案和签票密钥留在后端。
 
 验收时打开独立 Mock 浮条测试配置，再用 starward-game dev-host 验证 iframe 真握手、提交回包与冷却分流。运行 pnpm build 和 starward-game check <dist>，最后运行 starward-game publish <dist> --slug [小游戏标识] --dry-run。用真实命令结果说明完成情况。
 ```
@@ -26,7 +26,7 @@ Vite 显式配置 base: './'，构建根目录必须有 index.html 和移动 vie
 ```text
 请将我提供的 [HTML 游戏目录] 接入「赴星之约」协议 v1。保留原来的玩法、画面和操作方式，在现有初始化、胜负和退出回调中加入宿主接入。新增玩家文案、说明和注释用中文。
 
-把 starward-game-sdk.min.js 随游戏打包，在游戏脚本之前用 <script src="./starward-game-sdk.min.js"></script> 引入。通过 window.StarwardGame 调用 ready({ capabilities })、结算时调用 submit(...)、退出时调用 exit(...)。保持游戏可独立打开使用 Mock，也能在有 sandbox 的 iframe 和 ArkWeb 接入真实宿主。
+把 starward-game-sdk.min.js 随游戏打包，在游戏脚本之前用 <script src="./starward-game-sdk.min.js"></script> 引入。通过 window.StarwardGame 调用 ready({ capabilities })，结算时调用 submit(...)。有自绘关闭按钮时，在首次 ready 的 capabilities 中声明 customExit: true，点击固定调用 StarwardGame.jsapi.ui.requestExit()，不传参数。保持游戏可独立打开使用 Mock，也能在有 sandbox 的 iframe 和 ArkWeb 接入真实宿主。
 
 补齐移动 viewport 和 safeArea。找到原游戏的配色、音量和动画入口，在 onContextChange 中实时同步 theme、muted、reducedMotion 和 mode，给缺失的 config 配置设置默认值。若保留 Vite 构建，将 base 设为 './'。把资源打包到本地，全部使用相对路径，移除外链 CDN、字体、音效和根路径引用。
 禁止设置 <meta name="referrer" content="no-referrer"> 或在同源资源标签上写 referrerpolicy="no-referrer"，以兼容 games.sitkin.top 的非空防盗链。

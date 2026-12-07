@@ -1,28 +1,30 @@
 import {
   BOOT_MESSAGE_TYPE, PROTOCOL_VERSION, computeRemainingCooldownMs, computeServerTimeOffsetMs,
-  isSubmitPayload, parseConnectMessage, parseHostMessage,
+  isRecord, isSubmitPayload, parseConnectMessage, parseHostMessage,
 } from '@starward/minigame-protocol'
 import type {
   GameToHostMessage, StarwardExitReason, StarwardGameCapabilities, StarwardHostContext,
-  StarwardHostState, StarwardSubmitAck, StarwardSubmitPayload,
+  StarwardHostState, StarwardSubmitAck, StarwardSubmitPayload, StarwardUiRequestExitResult,
 } from '@starward/minigame-protocol'
+import { StarwardGameError } from './error.js'
+import { createJsapi } from './jsapi/index.js'
+import type { StarwardJsapiClient } from './jsapi/index.js'
 import { startMockHost } from './mock-host.js'
 
-export type { StarwardGameCapabilities, StarwardHostContext, StarwardHostState, StarwardSubmitAck, StarwardSubmitPayload }
-
-export class StarwardGameError extends Error {
-  constructor(readonly code: string, message: string) {
-    super(message)
-    this.name = 'StarwardGameError'
-  }
+export type {
+  StarwardGameCapabilities, StarwardHostContext, StarwardHostState, StarwardSubmitAck, StarwardSubmitPayload, StarwardUiRequestExitResult,
 }
+export type * from './jsapi/index.js'
+export { StarwardGameError } from './error.js'
 
 export type StarwardGameClient = {
+  jsapi: StarwardJsapiClient
   ready(options?: { capabilities?: StarwardGameCapabilities }): Promise<StarwardHostContext>
   getContext(): StarwardHostContext | null
   onContextChange(listener: (context: StarwardHostContext) => void): () => void
   onStateChange(listener: (state: StarwardHostState) => void): () => void
   submit(payload: StarwardSubmitPayload): Promise<StarwardSubmitAck>
+  requestExit(): Promise<StarwardUiRequestExitResult>
   exit(reason?: StarwardExitReason, message?: string): void
   emitEvent(name: string, payload?: Record<string, unknown>): void
   getRemainingCooldownMs(): number
@@ -49,7 +51,9 @@ function notify<T>(listeners: Set<(value: T) => void>, value: T): void {
   }
 }
 
-export function createStarwardGameClient(options: { window?: Window | null; submitTimeoutMs?: number } = {}): StarwardGameClient {
+export function createStarwardGameClient(
+  options: { window?: Window | null; submitTimeoutMs?: number; jsapiTimeoutMs?: number } = {},
+): StarwardGameClient {
   const browser = options.window === undefined ? (typeof window === 'undefined' ? null : window) : options.window
   const contextListeners = new Set<(context: StarwardHostContext) => void>()
   const stateListeners = new Set<(state: StarwardHostState) => void>()
@@ -64,6 +68,7 @@ export function createStarwardGameClient(options: { window?: Window | null; subm
   let sequence = 0
   let mockTimer: ReturnType<typeof setTimeout> | undefined
   let stopMock: (() => void) | undefined
+  const jsapi = createJsapi(send, options.jsapiTimeoutMs)
 
   function send(message: GameToHostMessage): void {
     if (!connection) throw new StarwardGameError('NOT_READY', '游戏尚未连接宿主。')
@@ -105,14 +110,21 @@ export function createStarwardGameClient(options: { window?: Window | null; subm
     if (context && capabilities) queued.unshift({ type: 'game:ready', payload: { capabilities } })
     context = null
     takePending()?.reject(new StarwardGameError('SESSION_CHANGED', '宿主连接已切换，请重新提交。'))
+    jsapi.resetSession()
     connection = next
     next.port.onmessage = (event: MessageEvent<unknown>) => {
       if (connection !== next) return
-      const message = parseHostMessage(decode(event.data))
+      const raw = decode(event.data)
+      if (context && isRecord(raw) && raw.type === 'host:jsapiResponse') {
+        jsapi.handleResponse(raw)
+        return
+      }
+      const message = parseHostMessage(raw)
       if (!message) return
       if (message.type === 'host:init') {
         if (context || message.payload.sessionId !== next.sessionId) return
         context = message.payload
+        jsapi.initialize(context.jsapi)
         offset = computeServerTimeOffsetMs(context.state.serverTime)
         for (const outgoing of queued.splice(0)) {
           try { send(outgoing) } catch (error) { console.error('Starward 缓冲消息发送失败。', error) }
@@ -163,11 +175,13 @@ export function createStarwardGameClient(options: { window?: Window | null; subm
   const getRemainingCooldownMs = () => computeRemainingCooldownMs(context?.state.cooldownUntil ?? null, offset)
 
   return {
+    jsapi: jsapi.client,
     ready(options) {
       if (!capabilities) {
         capabilities = {
           inGameCooldown: options?.capabilities?.inGameCooldown ?? false,
           inGameRetry: options?.capabilities?.inGameRetry ?? false,
+          customExit: options?.capabilities?.customExit ?? false,
         }
         sendOrQueue({ type: 'game:ready', payload: { capabilities } })
       }
@@ -198,6 +212,7 @@ export function createStarwardGameClient(options: { window?: Window | null; subm
         }
       })
     },
+    requestExit: jsapi.client.ui.requestExit,
     exit(reason, message) { sendOrQueue({ type: 'game:exit', payload: { reason, message } }) },
     emitEvent(name, payload) { sendOrQueue({ type: 'game:event', payload: { name, payload } }) },
     getRemainingCooldownMs,

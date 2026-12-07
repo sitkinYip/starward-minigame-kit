@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { JSAPI_METHODS, JSAPI_VERSION, parseGameMessage } from '@starward/minigame-protocol'
 import type { HostToGameMessage, StarwardHostContext, StarwardHostState } from '@starward/minigame-protocol'
 import { createStarwardGameClient } from '../src/index.js'
 import { createSimulation, defaultSimulationSettings } from '../src/simulator.js'
@@ -12,14 +13,17 @@ const context = (state = currentState()): StarwardHostContext => ({
   safeArea: { top: 0, right: 0, bottom: 0, left: 0 }, state,
 })
 const ports: MessagePort[] = []
-afterEach(() => { for (const port of ports.splice(0)) port.close() })
+afterEach(() => {
+  for (const port of ports.splice(0)) port.close()
+  vi.useRealTimers()
+})
 
-function setup({ native = false, submitTimeoutMs = 1000 } = {}) {
+function setup({ native = false, submitTimeoutMs = 1000, jsapiTimeoutMs = 1000 } = {}) {
   const bus = new EventTarget()
   const parent = { postMessage: vi.fn() }
   const browser = { parent, location: { search: '?starwardMock=0' }, addEventListener: bus.addEventListener.bind(bus) }
   if (native) Object.assign(browser, { parent: browser })
-  const client = createStarwardGameClient({ window: browser as unknown as Window, submitTimeoutMs })
+  const client = createStarwardGameClient({ window: browser as unknown as Window, submitTimeoutMs, jsapiTimeoutMs })
   const { port1, port2 } = new MessageChannel()
   ports.push(port1, port2)
   const received: unknown[] = []
@@ -29,13 +33,14 @@ function setup({ native = false, submitTimeoutMs = 1000 } = {}) {
     const event = Object.assign(new Event('message'), { data: native ? JSON.stringify(handshake) : handshake, ports: [port], source: from })
     bus.dispatchEvent(event)
   }
-  const post = (message: HostToGameMessage) => port1.postMessage(native ? JSON.stringify(message) : message)
+  const postRaw = (message: unknown) => port1.postMessage(native ? JSON.stringify(message) : message)
+  const post = (message: HostToGameMessage) => postRaw(message)
   const init = async (payload = context()) => {
     connect()
     post({ type: 'host:init', payload })
     await vi.waitFor(() => expect(client.getContext()).toEqual(payload))
   }
-  return { client, parent, received, connect, init, post }
+  return { client, parent, received, connect, init, post, postRaw }
 }
 
 describe('SDK 端口通信', () => {
@@ -59,7 +64,7 @@ describe('SDK 端口通信', () => {
     await client.ready({ capabilities: { inGameRetry: true } })
     await vi.waitFor(() => expect(received).toEqual([
       { type: 'game:event', payload: { name: 'first', payload: { count: 1 } } },
-      { type: 'game:ready', payload: { capabilities: { inGameCooldown: true, inGameRetry: false } } },
+      { type: 'game:ready', payload: { capabilities: { inGameCooldown: true, inGameRetry: false, customExit: false } } },
       { type: 'game:exit', payload: { reason: 'user_cancel', message: '返回宿主' } },
     ]))
     expect(client.getContext()?.theme).toBe('dark')
@@ -72,13 +77,13 @@ describe('SDK 端口通信', () => {
     expect((await ready).sessionId).toBe('test-session')
     expect(parent.postMessage).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(received).toEqual([
-      JSON.stringify({ type: 'game:ready', payload: { capabilities: { inGameCooldown: false, inGameRetry: false } } }),
+      JSON.stringify({ type: 'game:ready', payload: { capabilities: { inGameCooldown: false, inGameRetry: false, customExit: false } } }),
     ]))
   })
 
   it('切换到新会话后重发能力，忽略旧会话且拒绝其未完成请求', async () => {
     const { client, parent, init, connect } = setup()
-    const ready = client.ready({ capabilities: { inGameRetry: true } })
+    const ready = client.ready({ capabilities: { inGameRetry: true, customExit: true } })
     await init()
     await ready
     const pending = expect(client.submit({ outcome: 'passed' })).rejects.toMatchObject({ code: 'SESSION_CHANGED' })
@@ -92,7 +97,7 @@ describe('SDK 端口通信', () => {
     await pending
     await expect(client.ready()).resolves.toEqual(newContext)
     await vi.waitFor(() => expect(received).toHaveBeenCalledExactlyOnceWith({
-      type: 'game:ready', payload: { capabilities: { inGameCooldown: false, inGameRetry: true } },
+      type: 'game:ready', payload: { capabilities: { inGameCooldown: false, inGameRetry: true, customExit: true } },
     }))
     const stale = new MessageChannel()
     ports.push(stale.port1, stale.port2)
@@ -161,6 +166,137 @@ describe('SDK 端口通信', () => {
     const third = client.submit({ outcome: 'passed' })
     post({ type: 'host:response', requestId: 'test-session:3', ok: true, data: { ...currentState(), result: 'correct', hostWillClose: false } })
     await expect(third).resolves.toMatchObject({ result: 'correct' })
+  })
+})
+
+const exitMethod = JSAPI_METHODS.UI_REQUEST_EXIT
+const jsapiContext = (methods: string[] = [exitMethod]): StarwardHostContext => (
+  { ...context(), jsapi: { version: JSAPI_VERSION, methods } }
+)
+const jsapiReply = (requestId: string, data: Record<string, unknown>) => (
+  { type: 'host:jsapiResponse', requestId, ok: true, data } as const
+)
+
+describe('SDK JSAPI 桥接', () => {
+  it('从初始化清单读取方法，更新消息和调用方不能改写已协商的支持能力', async () => {
+    const { client, init, postRaw } = setup()
+    expect(client.jsapi.canIUse(exitMethod)).toBe(false)
+    expect(client.jsapi.listSupportedMethods()).toEqual([])
+    await expect(client.requestExit()).rejects.toMatchObject({ code: 'NOT_READY' })
+    await init(jsapiContext([exitMethod, 'device.vibrate']))
+    expect(client.jsapi.canIUse(exitMethod)).toBe(true)
+    expect(client.jsapi.canIUse('ui.share')).toBe(false)
+    client.jsapi.listSupportedMethods().pop()
+    client.getContext()?.jsapi?.methods.pop()
+    postRaw({ type: 'host:contextUpdate', payload: { jsapi: { version: 1, methods: ['ui.share'] } } })
+    postRaw({ type: 'host:contextUpdate', payload: { theme: 'light' } })
+    await vi.waitFor(() => expect(client.getContext()?.theme).toBe('light'))
+    expect(client.jsapi.listSupportedMethods()).toEqual([exitMethod, 'device.vibrate'])
+    await expect(client.jsapi.invoke('ui.share')).rejects.toMatchObject({ code: 'UNSUPPORTED_JSAPI' })
+  })
+
+  it('按标识处理乱序的并发 JSAPI 和结算回包，允许调用清单里的扩展方法', async () => {
+    const { client, init, received, post } = setup()
+    await init(jsapiContext([exitMethod, 'device.vibrate']))
+    const first = client.jsapi.invoke(exitMethod, {})
+    expectTypeOf(first).toEqualTypeOf<ReturnType<typeof client.requestExit>>()
+    const second = client.requestExit()
+    const extension = client.jsapi.invoke('device.vibrate', { duration: 20 })
+    const submit = client.submit({ outcome: 'passed' })
+    await vi.waitFor(() => expect(received).toHaveLength(4))
+    expect(received.map(parseGameMessage)).toEqual([
+      { type: 'game:jsapi', requestId: 'jsapi:1', payload: { method: exitMethod, params: {} } },
+      { type: 'game:jsapi', requestId: 'jsapi:2', payload: { method: exitMethod } },
+      { type: 'game:jsapi', requestId: 'jsapi:3', payload: { method: 'device.vibrate', params: { duration: 20 } } },
+      { type: 'game:submit', requestId: 'test-session:1', payload: { outcome: 'passed' } },
+    ])
+    const result = { ...currentState(), result: 'correct', hostWillClose: false } as const
+    post(jsapiReply('test-session:1', { outcome: 'closed' }))
+    post({ type: 'host:response', requestId: 'jsapi:1', ok: true, data: result })
+    post(jsapiReply('jsapi:2', { outcome: 'confirm_shown' }))
+    post({ type: 'host:response', requestId: 'test-session:1', ok: true, data: result })
+    post(jsapiReply('jsapi:3', { duration: 20 }))
+    post(jsapiReply('jsapi:1', { outcome: 'closed' }))
+    await expect(Promise.all([first, second, extension, submit])).resolves.toEqual([
+      { outcome: 'closed' }, { outcome: 'confirm_shown' }, { duration: 20 }, result,
+    ])
+  })
+
+  it('逐次清理超时，忽略迟到的响应并保留同会话其他请求', async () => {
+    const { client, init, post } = setup({ jsapiTimeoutMs: 80 })
+    await init(jsapiContext())
+    vi.useFakeTimers()
+    const expired = expect(client.requestExit()).rejects.toMatchObject({ code: 'JSAPI_TIMEOUT' })
+    await vi.advanceTimersByTimeAsync(40)
+    const concurrent = client.requestExit()
+    await vi.advanceTimersByTimeAsync(40)
+    await expired
+    const retry = client.requestExit()
+    post(jsapiReply('jsapi:1', { outcome: 'closed' }))
+    post(jsapiReply('jsapi:2', { outcome: 'confirm_shown' }))
+    post(jsapiReply('jsapi:3', { outcome: 'confirm_shown' }))
+    await expect(Promise.all([concurrent, retry])).resolves.toEqual([{ outcome: 'confirm_shown' }, { outcome: 'confirm_shown' }])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('切换会话时清理全部待决请求和旧方法清单', async () => {
+    const { client, parent, init, connect, post } = setup()
+    await init(jsapiContext())
+    const first = expect(client.requestExit()).rejects.toMatchObject({ code: 'SESSION_CHANGED' })
+    const second = expect(client.requestExit()).rejects.toMatchObject({ code: 'SESSION_CHANGED' })
+    const replacement = new MessageChannel()
+    ports.push(replacement.port1, replacement.port2)
+    connect(replacement.port2, parent, '下一会话')
+    await Promise.all([first, second])
+    expect(client.jsapi.listSupportedMethods()).toEqual([])
+    await expect(client.requestExit()).rejects.toMatchObject({ code: 'NOT_READY' })
+    post(jsapiReply('jsapi:3', { outcome: 'closed' }))
+    const ready = client.ready()
+    replacement.port1.postMessage({ type: 'host:init', payload: { ...jsapiContext(), sessionId: '下一会话' } })
+    await ready
+    const retry = client.requestExit()
+    replacement.port1.postMessage(jsapiReply('jsapi:3', { outcome: 'confirm_shown' }))
+    await expect(retry).resolves.toEqual({ outcome: 'confirm_shown' })
+  })
+
+  it('校验参数和方法返回值，并透传合法宿主错误', async () => {
+    const { client, init, received, post, postRaw } = setup()
+    await init(jsapiContext())
+    await expect(Reflect.apply(client.jsapi.ui.requestExit, null, [{ skipConfirm: true }])).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+    await expect(Reflect.apply(client.jsapi.invoke, null, [exitMethod, { skipConfirm: false }])).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+    expect(received).toEqual([])
+    const malformed = client.requestExit()
+    postRaw({ ...jsapiReply('jsapi:1', {}), error: { code: 'INTERNAL_ERROR', message: '处理错误' } })
+    await expect(malformed).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    const invalid = client.requestExit()
+    post(jsapiReply('jsapi:2', { outcome: 'delegated' }))
+    await expect(invalid).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    const refused = client.requestExit()
+    post({ type: 'host:jsapiResponse', requestId: 'jsapi:3', ok: false, error: { code: 'DISALLOWED', message: '当前不可用' } })
+    await expect(refused).rejects.toMatchObject({ code: 'DISALLOWED', message: '当前不可用' })
+  })
+
+  it('仅为省略清单的旧宿主发送兼容退出事件', async () => {
+    const { client, init, received } = setup()
+    await init()
+    await expect(client.jsapi.invoke(exitMethod)).rejects.toMatchObject({ code: 'UNSUPPORTED_JSAPI' })
+    await expect(client.jsapi.ui.requestExit()).resolves.toEqual({ outcome: 'delegated' })
+    await vi.waitFor(() => expect(received).toEqual([{ type: 'game:event', payload: { name: 'exit_requested' } }]))
+    const modern = setup()
+    await modern.init(jsapiContext([]))
+    await expect(modern.client.requestExit()).rejects.toMatchObject({ code: 'UNSUPPORTED_JSAPI' })
+    expect(modern.received).toEqual([])
+  })
+
+  it('通过 ArkWeb 字符串通道收发正式退出请求', async () => {
+    const { client, init, received, post } = setup({ native: true })
+    await init(jsapiContext())
+    const result = client.jsapi.ui.requestExit()
+    await vi.waitFor(() => expect(received).toEqual([
+      JSON.stringify({ type: 'game:jsapi', requestId: 'jsapi:1', payload: { method: exitMethod } }),
+    ]))
+    post(jsapiReply('jsapi:1', { outcome: 'confirm_shown' }))
+    await expect(result).resolves.toEqual({ outcome: 'confirm_shown' })
   })
 })
 
