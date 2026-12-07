@@ -5,6 +5,7 @@
   --ink: #edf7ff;
   --muted: #acbfd6;
   --line: #304862;
+  --exit-line: #6c87a4;
   --aurora: #a4f4e1;
   --button-ink: #123029;
   --flare: #9b97ed;
@@ -21,6 +22,7 @@
   --ink: #18304a;
   --muted: #425d78;
   --line: #9aafc8;
+  --exit-line: #607a95;
   --aurora: #11665b;
   --button-ink: #f6fffd;
   --flare: #5d509e;
@@ -39,13 +41,31 @@ button:focus-visible { outline: 2px solid var(--flare); outline-offset: 4px; }
   display: grid;
   grid-template-rows: auto auto minmax(230px, 1fr) auto;
   gap: clamp(10px, 2.4vh, 22px);
-  padding: max(16px, env(safe-area-inset-top), var(--safe-top, 0px)) max(16px, env(safe-area-inset-right), var(--safe-right, 0px))
-    max(24px, env(safe-area-inset-bottom), var(--safe-bottom, 0px)) max(16px, env(safe-area-inset-left), var(--safe-left, 0px));
+  padding: max(16px, env(safe-area-inset-top, 0px) + 8px, var(--safe-top, 0px) + 8px)
+    max(16px, env(safe-area-inset-right, 0px) + 8px, var(--safe-right, 0px) + 8px)
+    max(24px, env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px), var(--safe-left, 0px));
 }
-.intro, .controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px clamp(8px, 3vw, 20px); }
+.intro h1 { grid-column: 1; }
+.intro p { grid-column: 1 / -1; margin: 0; }
+.controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 h1 { font-family: "Songti SC", "Noto Serif CJK SC", Georgia, serif; font-size: clamp(31px, 6vw, 62px); font-weight: 700; letter-spacing: .065em; margin: 0; }
 p { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 5px 0 0; }
-.exit { border: 1px solid var(--line); border-radius: 100px; padding: 6px 9px; color: var(--muted); background: var(--canvas); font-size: 11px; white-space: nowrap; min-height: 35px; }
+.exit {
+  grid-column: 2;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--exit-line);
+  border-radius: 100px;
+  color: var(--ink);
+  background: var(--field);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.exit:disabled { color: var(--muted); }
+@media (hover: hover) { .exit:enabled:hover { border-color: var(--aurora); color: var(--aurora); } }
 .hud { position: relative; display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; padding: 9px 0 13px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .hud span { display: block; color: var(--muted); font-size: 11px; }
 .hud strong { font-size: clamp(19px, 5vw, 34px); font-weight: 620; }

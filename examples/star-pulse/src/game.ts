@@ -8,6 +8,7 @@ const rhythms = [[0, 1, 2, 3], [4, 5, 6, 7], [2, 7, 3, 6], [1, 5, 0, 4]] as cons
 const canvas = byId<HTMLCanvasElement>('sky')
 const sky = canvas.getContext('2d')!
 const start = byId<HTMLButtonElement>('start')
+const exit = byId<HTMLButtonElement>('exit')
 const status = byId('status')
 const progress = byId<HTMLProgressElement>('progress')
 const root = document.documentElement
@@ -42,6 +43,7 @@ let round = config
 let negotiated = false
 let inGameCooldown = true
 let ready = false
+let exitState: 'idle' | 'pending' | 'failed' | 'closed' = 'idle'
 let muted = false
 let audio: AudioContext | undefined
 let master: GainNode | undefined
@@ -123,10 +125,13 @@ function render(now = performance.now()) {
   const cooling = StarwardGame.isCoolingDown()
   const locked = StarwardGame.isLocked()
   const seconds = Math.ceil(StarwardGame.getRemainingCooldownMs() / 1000)
-  start.disabled = !ready || phase === 'playing' || phase === 'submitting' || locked || cooling
-  start.textContent = locked ? '已锁定' : cooling && inGameCooldown ? `冷却 ${seconds} 秒`
+  const closed = exitState === 'closed'
+  exit.disabled = !ready || exitState === 'pending' || closed
+  start.disabled = !ready || closed || phase === 'playing' || phase === 'submitting' || locked || cooling
+  start.textContent = closed ? '已退出' : locked ? '已锁定' : cooling && inGameCooldown ? `冷却 ${seconds} 秒`
     : phase === 'submitting' ? '正在结算…' : retry ? '重新提交' : phase === 'finished' ? '再试一次' : '开始共鸣'
-  const visible = locked ? '当前会话已锁定。请选择退出游戏。'
+  const visible = closed ? '已退出游戏。' : exitState === 'failed' ? '退出请求未成功，请重试。'
+    : locked ? '当前会话已锁定。请选择退出游戏。'
     : cooling && inGameCooldown ? '冷却结束后可以再试。' : message
   if (status.textContent !== visible) status.textContent = visible
   nodes.forEach((node, index) => {
@@ -203,6 +208,22 @@ function tick(now: number) {
   requestAnimationFrame(tick)
 }
 
+function requestGameExit() {
+  if (exit.disabled) return
+  exitState = 'pending'
+  render()
+  void StarwardGame.jsapi.ui.requestExit().then(({ outcome }) => {
+    // 确认框由宿主处理，玩家继续挑战时保留当前回合。
+    exitState = outcome === 'closed' ? 'closed' : 'idle'
+    if (exitState === 'closed') {
+      phase = 'finished'
+      active = caught = -1
+    }
+  }).catch(() => {
+    exitState = 'failed'
+  }).finally(() => render())
+}
+
 function applyContext(context: StarwardHostContext) {
   config = settings(context.config)
   muted = context.muted
@@ -213,7 +234,9 @@ function applyContext(context: StarwardHostContext) {
   if (!negotiated) {
     negotiated = true
     inGameCooldown = context.config.inGameCooldown !== false
-    void StarwardGame.ready({ capabilities: { inGameCooldown, inGameRetry: true } })
+    const customExit = context.config.customExit !== false
+    void StarwardGame.ready({ capabilities: { inGameCooldown, inGameRetry: true, customExit } })
+    exit.hidden = !customExit
   }
   if (!ready) { ready = true; message = '点亮目标星辰，完成本轮共鸣。' }
   drawSky()
@@ -250,14 +273,16 @@ start.addEventListener('click', () => {
 })
 
 document.addEventListener('keydown', (event) => {
-  if (phase !== 'playing' || event.repeat || !/^[1-8]$/.test(event.key)) return
+  if (event.repeat || event.defaultPrevented) return
+  if (event.key === 'Escape') {
+    // 对话框内的 Escape 交给宿主处理。
+    if (exit.disabled || event.composedPath().some((target) => target instanceof HTMLDialogElement && target.open)) return
+    event.preventDefault()
+    requestGameExit()
+    return
+  }
+  if (phase !== 'playing' || !/^[1-8]$/.test(event.key)) return
   event.preventDefault()
   capture(Number(event.key) - 1)
 })
-byId('exit').addEventListener('click', () => {
-  phase = 'idle'
-  active = caught = -1
-  message = '本轮已结束。'
-  StarwardGame.exit('user_cancel')
-  render()
-})
+exit.addEventListener('click', requestGameExit)
