@@ -47,15 +47,44 @@ pnpm starward-game publish examples/star-pulse/dist.zip --slug star-pulse --dry-
 
 ## 发布到 `games.sitkin.top`
 
-通过环境变量提供最小权限的 `OSS_ACCESS_KEY_ID` 和 `OSS_ACCESS_KEY_SECRET`，或把 `.env.example` 复制为 `.env.local` 后在本地填入。运行发布时可选 `--env-file <path>`，优先级为 CLI 参数、环境变量、环境变量文件、默认值。
+通过环境变量提供最小权限的 `OSS_ACCESS_KEY_ID` 和 `OSS_ACCESS_KEY_SECRET`，或把 `.env.example` 复制为 `.env.local` 后在本地填入。发布、巡检和同步均可传入 `--env-file <路径>`，优先级从高到低为 CLI 参数、进程环境变量、环境变量文件、默认值。
 
 ```sh
 pnpm starward-game publish examples/star-pulse/dist --slug star-pulse
 ```
 
-默认目标是河源 `oss-cn-heyuan` 的 `sitkin-games` Bucket，发布到 `minigames/<slug>/<shortHash>/`。使用 `--region`、`--bucket`、`--origin`、`--prefix` 可覆盖默认值。发布先查询版本清单，已存在则直接复用。新版本依次写入静态资源、入口 `index.html`、作为完成标记的 `starward-game.json`。失败后可重试同一内容。需要按原顺序重传同一版本时可用 `--force`。发布仅需 `HeadObject` 和 `PutObject`。
+默认目标是河源 `oss-cn-heyuan` 的 `sitkin-games` Bucket，发布到 `minigames/<slug>/<shortHash>/`。使用 `--region`、`--bucket`、`--origin`、`--prefix` 可覆盖默认值。发布先查询版本清单，已存在则直接复用。新版本依次写入静态资源、入口 `index.html`、作为完成标记的 `starward-game.json`。失败后可重试同一内容。需要按原顺序重传同一版本时可用 `--force`。上传产物需要 `HeadObject` 和 `PutObject`。
 
 `games.sitkin.top` 开启非空防盗链后，从浏览器地址栏直接打开游戏 URL 会返回 403。用 `curl -I` 检查线上响应头时需加 `-e https://sitkin.top/`。
+
+## 巡检 OSS 已发布版本
+
+```sh
+pnpm starward-game list
+pnpm starward-game list --slug star-pulse --json
+```
+
+`list` 扫描发布前缀下的 `starward-game.json`，按游戏标识升序展示，组内最新版本在前。输出含版本哈希、发布时间、文件数、体积和入口 URL。`--json` 输出 `releases` 和 `warnings`，其中 `warnings` 提供损坏清单的对象键和原因。巡检和历史同步需要对应前缀的 `oss:ListObjects` 和 `oss:GetObject` 权限。
+
+## 登记到小游戏管理后台
+
+在 `.env.local` 或进程环境变量中配置 `STARWARD_ADMIN_ACCOUNT` 和 `STARWARD_ADMIN_PASSWORD`。账号也可用 `--admin-account` 指定。后台源站默认为 `https://api.sitkin.top`，可用 `STARWARD_ADMIN_API_URL` 或 `--api-url` 覆盖。
+
+```sh
+pnpm starward-game publish examples/star-pulse/dist --slug star-pulse --register --name '星轨共鸣' --notes '更新关卡' --dry-run
+pnpm starward-game publish examples/star-pulse/dist --slug star-pulse --register --name '星轨共鸣'
+```
+
+`publish --register --dry-run` 离线显示后台接口和登记参数。正式发布后，登记默认将该版本设为推荐版本，使用 `--no-latest` 可保留现有推荐版本。若 OSS 已有同一版本，CLI 读取原清单补登记，这一步需要 `oss:GetObject` 权限。登记失败后可用同一产物再次执行 `publish --register`。
+
+## 批量同步历史版本
+
+```sh
+pnpm starward-game sync-catalog --dry-run --json
+pnpm starward-game sync-catalog --slug star-pulse
+```
+
+`sync-catalog` 按游戏从旧到新登记有效清单，每个游戏仅把时间最新的一条设为推荐版本。`--slug` 限定游戏。`--dry-run` 只读取 OSS 并显示登记顺序及推荐版本标记。单条登记失败时，输出包含该条错误，命令以非零状态退出。`--json` 输出预演状态 `dryRun`、版本 `releases` 和清单告警 `warnings`。
 
 ## 仓库结构
 
@@ -63,6 +92,6 @@ pnpm starward-game publish examples/star-pulse/dist --slug star-pulse
 | --- | --- |
 | `packages/protocol` | 消息类型、运行时校验、服务端校时和发布清单格式 |
 | `packages/sdk` | 游戏 API、ESM 与单文件 SDK、独立 Mock 宿主 |
-| `packages/cli` | 构建体检、OSS 发布、iframe 宿主沙箱 |
+| `packages/cli` | 构建体检、OSS 发布与巡检、后台登记、iframe 宿主沙箱 |
 | `examples/star-pulse` | 可游玩的《星轨共鸣》，演示 Web Audio、主题、冷却和锁定 |
 | `templates` | Vite 工程与纯 HTML 游戏接入示例 |

@@ -201,3 +201,5 @@ type StarwardGameManifest = {
 ```
 
 `fileCount`、`totalBytes` 和 `files` 统计游戏产物。`createdAt` 是生成清单时的 UTC 时间。先上传资源和入口，再写 `starward-game.json`。用 `HeadObject` 检查清单来判定发布是否完成。游戏更新生成新内容哈希，旧路径仍可重放。
+
+`starward-game list` 以该清单为 OSS 发布记录，检查清单内的 `slug` 和 `versionHash` 与对象路径一致。`publish --register` 以清单的 `publicUrl` 和 `createdAt` 分别作为后台登记的入口 URL 和发布时间。`sync-catalog` 按每个游戏的发布时间从旧到新登记，有效清单中最新版本设为推荐版本。命令和权限说明见 [开发套件使用指南](../README.md#巡检-oss-已发布版本)。

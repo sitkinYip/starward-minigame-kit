@@ -2,6 +2,8 @@
   "name": "@starward/minigame-cli",
   "version": "0.1.0",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": { "starward-game": "./dist/bin.js" },
   "files": ["dist"],
   "scripts": {

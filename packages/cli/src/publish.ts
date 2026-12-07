@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises'
-import { parseEnv } from 'node:util'
 import { isValidGameSlug, PROTOCOL_VERSION } from '@starward/minigame-protocol'
 import type { StarwardGameManifest } from '@starward/minigame-protocol'
 import { ENTRY, MANIFEST } from './check.js'
 import type { CheckedGame } from './check.js'
+import { loadConfigVariables } from './config.js'
 
 export type PublishConfig = {
   region: string; bucket: string; origin: string; prefix: string
@@ -11,7 +10,11 @@ export type PublishConfig = {
 }
 type HeaderName = 'Content-Type' | 'Cache-Control' | 'Content-Disposition'
 export type UploadObject = { key: string; bytes: Uint8Array; headers: Partial<Record<HeaderName, string>> }
-export interface OssAdapter {
+export interface OssCatalogAdapter {
+  list(prefix: string): Promise<string[]>
+  get(key: string): Promise<Uint8Array>
+}
+export interface OssAdapter extends OssCatalogAdapter {
   head(key: string): Promise<boolean>
   put(object: UploadObject): Promise<void>
 }
@@ -27,12 +30,7 @@ export async function loadPublishConfig(
   flags: Partial<Pick<PublishConfig, 'region' | 'bucket' | 'origin' | 'prefix'>> & { envFile?: string },
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<PublishConfig> {
-  const envFile = flags.envFile ?? '.env.local'
-  let local: NodeJS.Dict<string> = {}
-  try { local = parseEnv(await readFile(envFile, 'utf8')) } catch (error) {
-    if (flags.envFile !== undefined || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`无法加载环境变量文件 ${envFile}。`)
-  }
-  const variable = (name: string) => environment[name] ?? local[name]
+  const variable = await loadConfigVariables(flags.envFile, environment)
   const region = flags.region ?? variable('OSS_REGION') ?? 'oss-cn-heyuan'
   const bucket = flags.bucket ?? variable('OSS_BUCKET') ?? 'sitkin-games'
   const origin = flags.origin ?? variable('OSS_PUBLIC_ORIGIN') ?? 'https://games.sitkin.top'
@@ -49,10 +47,14 @@ export async function loadPublishConfig(
   return { region, bucket, origin: url.origin, prefix, accessKeyId: variable('OSS_ACCESS_KEY_ID'), accessKeySecret: variable('OSS_ACCESS_KEY_SECRET') }
 }
 
+export function assertValidSlug(slug: string): void {
+  if (!isValidGameSlug(slug)) throw new Error('slug 须为 2–48 个小写字母、数字或连字符，并以小写字母或数字开头。')
+}
+
 export function createPublishPlan(game: CheckedGame, slug: string, config: PublishConfig, now = new Date()): PublishPlan {
   const { report } = game
   if (report.errors.length || !report.versionHash) throw new Error('请先修复体检错误。')
-  if (!isValidGameSlug(slug)) throw new Error('slug 须为 2–48 个小写字母、数字或连字符，并以小写字母或数字开头。')
+  assertValidSlug(slug)
   const objectPrefix = `${config.prefix}/${slug}/${report.versionHash}/`
   const url = (key: string) => `${config.origin}/${key.split('/').map(encodeURIComponent).join('/')}`
   const entryUrl = url(objectPrefix + ENTRY)
@@ -93,7 +95,7 @@ export function formatDryRun(plan: PublishPlan, config: PublishConfig): string {
   return lines.join('\n')
 }
 
-export async function publishPlan(plan: PublishPlan, oss: OssAdapter, force = false): Promise<'published' | 'exists'> {
+export async function publishPlan(plan: PublishPlan, oss: Pick<OssAdapter, 'head' | 'put'>, force = false): Promise<'published' | 'exists'> {
   const exists = await oss.head(plan.manifestObject.key)
   if (exists && !force) return 'exists'
   for (let start = 0; start < plan.assets.length; start += 4) {
